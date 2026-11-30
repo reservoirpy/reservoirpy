@@ -46,6 +46,26 @@ def test_observable(obs, ytest, ypred, kwargs, expects):
         assert isinstance(m, float)
 
 
+def test_mse_uint8_dimensionwise():
+    y_true = np.array([[[0, 250], [20, 3]], [[200, 30], [90, 50]]], dtype=np.uint8)
+    y_pred = np.array([[[200, 0], [0, 13]], [[0, 10], [100, 90]]], dtype=np.uint8)
+
+    expected = np.array([20125.0, 16150.0])
+    np.testing.assert_allclose(mse(y_true, y_pred, dimensionwise=True), expected)
+    assert mse(y_true, y_pred) == expected.mean()
+    np.testing.assert_allclose(rmse(y_true, y_pred, dimensionwise=True), np.sqrt(expected))
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_mse_integer_limits(dtype):
+    limits = np.iinfo(dtype)
+    y_true = np.array([[limits.max, limits.max - 1]], dtype=dtype)
+    y_pred = np.array([[limits.min, limits.max]], dtype=dtype)
+
+    expected = [float(limits.max - limits.min) ** 2, 1.0]
+    np.testing.assert_allclose(mse(y_true, y_pred, dimensionwise=True), expected)
+
+
 def test_spectral_radius():
     rng = np.random.default_rng(1234)
 

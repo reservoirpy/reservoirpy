@@ -114,6 +114,8 @@ def mse(y_true: np.ndarray, y_pred: np.ndarray, dimensionwise: bool = False) -> 
 
         \\frac{\\sum_{i=0}^{N-1} (y_i - \\hat{y}_i)^2}{N}
 
+    Integer residuals are squared in floating point to avoid overflow.
+
     Parameters
     ----------
     y_true : array-like of shape (N, features)
@@ -149,7 +151,15 @@ def mse(y_true: np.ndarray, y_pred: np.ndarray, dimensionwise: bool = False) -> 
             axis = 0
     else:
         axis = None
-    return np.mean((y_true_array - y_pred_array) ** 2, axis=axis)
+    if np.result_type(y_true_array, y_pred_array).kind in "iu":
+        higher = np.maximum(y_true_array, y_pred_array)
+        lower = np.minimum(y_true_array, y_pred_array)
+        absolute_error = np.subtract(higher, lower, dtype=np.uint64, casting="unsafe")
+        squared_error = np.square(absolute_error, dtype=np.float64)
+    else:
+        squared_error = (y_true_array - y_pred_array) ** 2
+
+    return np.mean(squared_error, axis=axis)
 
 
 def rmse(y_true: np.ndarray, y_pred: np.ndarray, dimensionwise: bool = False) -> float:
