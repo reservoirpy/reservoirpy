@@ -1,6 +1,7 @@
 # Licence: MIT License
 # Copyright: Xavier Hinaut (2018) <xavier.hinaut@inria.fr>
 
+import warnings
 from typing import Callable, Iterable, Literal, Optional, Union
 
 import numpy as np
@@ -35,28 +36,25 @@ class Ridge(ParallelNode):
     If ``fit_bias`` is True, then :math:`\\mathbf{b}` is non-zero, and a constant
     term is added to :math:`\\mathbf{X}` to compute it.
 
-    The ``solver`` sets how the regression is solved:
+    The regression is set by two arguments:
 
-    - ``"normal"`` (default): the normal equations, with :math:`\\mathbf{XX}^\\top` and
-      :math:`\\mathbf{YX}^\\top` accumulated over the timeseries on the raw inputs,
-      centered afterwards (if ``fit_bias``) by subtracting the outer products of the
-      means, and solved with a symmetric (LDL) decomposition (Bunch-Kaufman, LAPACK
-      ``sytrf``). Fast and memory-light, but this centering loses precision when the
-      inputs have a large mean compared to their spread: with nearly dependent inputs
-      and a small ``ridge``, the learned weights can then be inaccurate.
-    - ``"cholesky"``: the normal equations formed on the centered inputs (no loss in
-      the centering), solved with a Cholesky decomposition. Forming
-      :math:`\\mathbf{XX}^\\top` still squares the condition number of the inputs.
-    - ``"qr"``: a QR decomposition of the centered inputs augmented with
-      :math:`\\sqrt{\\lambda}\\mathbf{Id}` (the least squares form of the ridge
-      regression), then a triangular solve: no normal equations, cheaper than
-      ``"svd"``. Needs ``ridge > 0`` or linearly independent inputs.
-    - ``"svd"``: the regression solved with a singular value decomposition of the
-      centered inputs themselves, as scikit-learn's ``Ridge(solver="svd")``: no normal
-      equations, the most stable choice for ill-conditioned inputs.
+    - ``solver`` sets how the weights are computed. ``"normal_equations"`` (default) solves the
+      normal equations with a symmetric (LDL) decomposition (Bunch-Kaufman, LAPACK
+      ``sytrf``): fast, but forming :math:`\\mathbf{XX}^\\top` squares the condition
+      number of the inputs, so that with nearly dependent inputs and a small ``ridge``
+      the learned weights can be inaccurate. ``"svd"`` uses a singular value
+      decomposition of the inputs themselves, as scikit-learn's ``Ridge(solver="svd")``:
+      no normal equations, the most stable choice for ill-conditioned inputs.
+    - ``centering`` sets when the means are removed (if ``fit_bias``). With ``"after"``,
+      :math:`\\mathbf{XX}^\\top` and :math:`\\mathbf{YX}^\\top` are accumulated over the
+      timeseries on the raw inputs, then centered by subtracting the outer products of
+      the means: constant memory, but precision is lost when the inputs have a large
+      mean compared to their spread. With ``"before"``, the inputs are centered first
+      (no loss in the centering), and all the training data is kept in memory during
+      ``fit`` (and :py:meth:`~.Model.fit_optimized`).
 
-    All the solvers except ``"normal"`` keep all the training data in memory during
-    ``fit`` (and :py:meth:`~.Model.fit_optimized`).
+    ``solver="svd"`` needs ``centering="before"``. By default, ``centering`` is
+    ``"after"`` with ``"normal_equations"`` and ``"before"`` with ``"svd"``.
 
 
     Parameters
@@ -79,8 +77,11 @@ class Ridge(ParallelNode):
         Input dimension. Can be inferred at first call.
     output_dim : int, optional
         Number of units in the readout, can be inferred at first call.
-    solver : {"normal", "cholesky", "qr", "svd"}, default to "normal"
-        Method used to solve the regression (see above).
+    solver : {"normal_equations", "svd"}, default to "normal_equations"
+        Method used to compute the weights (see above).
+    centering : {"after", "before"}, optional
+        When the means are removed (see above). By default, "after" with the
+        "normal_equations" solver and "before" with "svd".
     name : str, optional
         Node name.
 
@@ -107,8 +108,10 @@ class Ridge(ParallelNode):
     Wout: Weights
     #: Learned bias (:math:`\\mathbf{b}`).
     bias: Weights
-    #: Method used to solve the regression ("normal" by default).
+    #: Method used to compute the weights ("normal_equations" by default).
     solver: str
+    #: When the means are removed: "after" or "before" the accumulation of the inputs.
+    centering: str
 
     def __init__(
         self,
@@ -118,14 +121,22 @@ class Ridge(ParallelNode):
         bias: Optional[Union[Weights, Callable]] = None,
         input_dim: Optional[int] = None,
         output_dim: Optional[int] = None,
-        solver: Literal["normal", "cholesky", "qr", "svd"] = "normal",
+        solver: Literal["normal_equations", "svd"] = "normal_equations",
+        centering: Optional[Literal["after", "before"]] = None,
         name: Optional[str] = None,
     ):
-        if solver not in ("normal", "cholesky", "qr", "svd"):
-            raise ValueError(f"Unknown solver '{solver}': must be 'normal', 'cholesky', 'qr' or 'svd'.")
+        if solver not in ("normal_equations", "svd"):
+            raise ValueError(f"Unknown solver '{solver}': must be 'normal_equations' or 'svd'.")
+        if centering is None:
+            centering = "before" if solver == "svd" else "after"
+        if centering not in ("after", "before"):
+            raise ValueError(f"Unknown centering '{centering}': must be 'after' or 'before'.")
+        if solver == "svd" and centering == "after":
+            raise ValueError("solver='svd' decomposes the inputs themselves: it needs centering='before'.")
         self.ridge = ridge
         self.fit_bias = fit_bias
         self.solver = solver
+        self.centering = centering
         self.Wout = Wout
         self.bias = bias
         self.name = name
@@ -180,7 +191,7 @@ class Ridge(ParallelNode):
         return {"out": out[-1]}, out
 
     def worker(self, x: Timeseries, y: Timeseries):
-        if self.solver != "normal":
+        if self.centering == "before":
             # solved on all the data at once in master; in lists, so that the contributions of several
             # timeseries are concatenated when added (as Model.fit_optimized does), not summed
             return [x], [y]
@@ -192,15 +203,28 @@ class Ridge(ParallelNode):
         return XXT, YXT, x_sum, y_sum, sample_size
 
     def master(self, generator: Iterable):
-        # "normal" centers the accumulated sums afterwards (X^T X - N mean mean^T): constant memory, but precision
-        # lost when the input means are large compared with their spread. The others center the samples first.
-        if self.solver == "normal":
+        # "after" centers the accumulated sums (X^T X - N mean mean^T): constant memory, but precision lost when
+        # the input means are large compared with their spread. "before" centers the samples first.
+        if self.centering == "after":
             Wout, bias = self._fit_from_accumulated_sums_centered_after(generator)
         else:
             Wout, bias = self._fit_from_all_samples_centered_before(generator)
 
         self.Wout = Wout
         self.bias = bias
+
+    def _solve_normal_equations(self, XXT_regularized, YXT):
+        # scipy warns when XX^T + ridge Id is ill-conditioned: the warning is completed with the arguments to change
+        with warnings.catch_warnings(record=True) as caught_warnings:
+            warnings.simplefilter("always")
+            Wout = linalg.solve(XXT_regularized, YXT, assume_a="sym")
+        for caught in caught_warnings:
+            message = str(caught.message)
+            if issubclass(caught.category, linalg.LinAlgWarning):
+                other_arguments = "solver='svd'" if self.centering == "before" else "centering='before' or solver='svd'"
+                message += f" The learned weights may be inaccurate: increase `ridge`, or use Ridge({other_arguments})."
+            warnings.warn(message, caught.category)
+        return Wout
 
     def _fit_from_accumulated_sums_centered_after(self, generator: Iterable):
         XXT = np.zeros((self.input_dim, self.input_dim))
@@ -223,7 +247,7 @@ class Ridge(ParallelNode):
             XXT -= total_samples * np.outer(X_means, X_means)
             YXT -= total_samples * np.outer(X_means, Y_means)
 
-        Wout = linalg.solve(XXT + ridge_In, YXT, assume_a="sym")
+        Wout = self._solve_normal_equations(XXT + ridge_In, YXT)
 
         if self.fit_bias:
             bias = Y_means - X_means @ Wout
@@ -243,12 +267,8 @@ class Ridge(ParallelNode):
             X_means, Y_means = X.mean(axis=0), Y.mean(axis=0)
             X, Y = X - X_means, Y - Y_means
 
-        if self.solver == "cholesky":
-            Wout = linalg.solve(X.T @ X + self.ridge * np.eye(self.input_dim), X.T @ Y, assume_a="pos")
-        elif self.solver == "qr":
-            # [X; sqrt(ridge) Id] = QR, and the targets augmented with zeros: Q^T [Y; 0] = Q[:len(X)]^T Y
-            Q, R = np.linalg.qr(np.vstack([X, np.sqrt(self.ridge) * np.eye(self.input_dim)]))
-            Wout = linalg.solve_triangular(R, Q[: len(X)].T @ Y)
+        if self.solver == "normal_equations":
+            Wout = self._solve_normal_equations(X.T @ X + self.ridge * np.eye(self.input_dim), X.T @ Y)
         else:  # svd
             U, s, Vt = np.linalg.svd(X, full_matrices=False)
             # (negligible singular values ignored, tolerance of np.linalg.pinv: no division by 0 with ridge=0)
