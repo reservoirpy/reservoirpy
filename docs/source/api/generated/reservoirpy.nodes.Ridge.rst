@@ -38,6 +38,7 @@ reservoirpy.nodes.Ridge
       ~Ridge.Wout
       ~Ridge.bias
       ~Ridge.solver
+      ~Ridge.centering
       ~Ridge.state
    
    
