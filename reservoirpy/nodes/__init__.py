@@ -18,6 +18,7 @@ Reservoirs
    LocalPlasticityReservoir - Reservoir with weight plasticity
    HAGReservoir - Reservoir with homeostatic structural plasticity (HAG)
    ES2N - Edge of Stability Echo State Network
+   LinearOscillatorReservoir - Linear exponential oscillators with an input-dependent step
    LIF - Leaky Integrate and Fire spiking neural network
 
 Offline readouts
@@ -76,6 +77,7 @@ from .hag_reservoir import HAGReservoir
 from .intrinsic_plasticity import IPReservoir
 from .io import Input, Output
 from .lif import LIF
+from .linear_oscillator_reservoir import LinearOscillatorReservoir
 from .lms import LMS
 from .local_plasticity_reservoir import LocalPlasticityReservoir
 from .nvar import NVAR
@@ -104,6 +106,7 @@ __all__ = [
     "LocalPlasticityReservoir",
     "ES2N",
     "HAGReservoir",
+    "LinearOscillatorReservoir",
 ]
 
 
