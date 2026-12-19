@@ -43,5 +43,9 @@ reservoirpy.nodes.Reservoir
       ~Reservoir.dtype
       ~Reservoir.activation
       ~Reservoir.rng
+      ~Reservoir.method
+      ~Reservoir.dt
+      ~Reservoir.damping
+      ~Reservoir.frequency
    
    
