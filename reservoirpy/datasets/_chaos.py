@@ -25,10 +25,10 @@ def _mg_rk4(xt, xtau, a, b, n, h=1.0):
     Runge-Kuta method (RK4) for Mackey-Glass timeseries discretization.
     """
     bh = -b * h
-    k1 = bh * xt + a * xtau / (1 + xtau**n)
+    k1 = bh * xt + h * a * xtau / (1 + xtau**n)
     k2 = 2 * k1 + bh * k1
-    k3 = 2 * k1 + bh * k2
-    k4 = k1 + bh * k3
+    k3 = 2 * k1 + bh * k2 / 2
+    k4 = k1 + bh * k3 / 2
     return xt + (k1 + k2 + k3 + k4) / 6
 
 

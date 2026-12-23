@@ -102,6 +102,18 @@ def test_kwargs(dataset_func, kwargs, expected):
             dataset_func(timesteps, **kwargs)
 
 
+@pytest.mark.parametrize("h", [1.0, 0.5, 0.1])
+def test_mackey_glass_step_size(h):
+    # For t <= tau the delayed term is constant and the equation has a closed form.
+    x = datasets.mackey_glass(int(15 / h) + 1, tau=17, x0=1.2, h=h, history=np.full(int(17 / h), 1.2))
+
+    t = h * np.arange(len(x))
+    limit = (0.2 / 0.1) * 1.2 / (1 + 1.2**10)
+    expected = limit + (1.2 - limit) * np.exp(-0.1 * t)
+
+    assert_allclose(x[:, 0], expected, rtol=1e-5)
+
+
 @pytest.mark.parametrize("dataset_func", [datasets.mackey_glass])
 def test_seed(dataset_func):
     x1 = dataset_func(200)
